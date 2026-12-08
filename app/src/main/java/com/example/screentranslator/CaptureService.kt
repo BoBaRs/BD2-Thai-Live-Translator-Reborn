@@ -134,12 +134,16 @@ class CaptureService : Service() {
     private fun saveTranslationCache(source: String, translated: String) {
         if (source.isBlank() || translated.isBlank()) return
         cache[source] = translated
+        val prefs = getSharedPreferences("translation_cache", Context.MODE_PRIVATE)
+        val editor = prefs.edit().putString("v:$source", translated)
         if (cache.size > CACHE_LIMIT) {
             val oldest = cache.keys.firstOrNull()
-            if (oldest != null) cache.remove(oldest)
+            if (oldest != null) {
+                cache.remove(oldest)
+                editor.remove("v:$oldest")
+            }
         }
-        getSharedPreferences("translation_cache", Context.MODE_PRIVATE)
-            .edit().putString("v:$source", translated).apply()
+        editor.apply()
     }
 
     /** ลดความถี่ออโต้เมื่อเปิดโหมดประหยัดพลังงานหรือเครื่องร้อน */
