@@ -661,46 +661,6 @@ class CaptureService : Service() {
         return thai <= s.length * 0.3
     }
 
-    /**
-     * รวม OCR blocks ที่อยู่ในแนวข้อความเดียวกัน เช่น ชื่อผู้พูดกับประโยคในกล่องสนทนา
-     * เพื่อให้แปลเป็นประโยคเดียวและวาดทับเป็นกล่องเดียว ไม่แยกคำอุทานออกจากประโยค
-     */
-    private fun mergeNearbyBlocks(input: List<Raw>): List<Raw> {
-        if (input.size < 2) return input
-        val pending = input.sortedWith(compareBy<Raw> { it.local.top }.thenBy { it.local.left }).toMutableList()
-        val merged = ArrayList<Raw>()
-
-        while (pending.isNotEmpty()) {
-            var current = pending.removeAt(0)
-            var changed: Boolean
-            do {
-                changed = false
-                val index = pending.indexOfFirst { candidate ->
-                    val a = current.local
-                    val b = candidate.local
-                    val overlap = maxOf(0, minOf(a.right, b.right) - maxOf(a.left, b.left))
-                    val narrower = maxOf(1, minOf(a.width(), b.width()))
-                    val horizontalMatch = overlap.toFloat() / narrower >= 0.30f ||
-                        abs(a.left - b.left) <= (capW * 0.045f).toInt()
-                    val verticalGap = maxOf(0, maxOf(a.top, b.top) - minOf(a.bottom, b.bottom))
-                    val maxGap = maxOf(dp(28), (maxOf(a.height(), b.height()) * 1.15f).toInt())
-                    horizontalMatch && verticalGap <= maxGap
-                }
-                if (index >= 0) {
-                    val next = pending.removeAt(index)
-                    val local = Rect(current.local).apply { union(next.local) }
-                    val screen = Rect(current.screen).apply { union(next.screen) }
-                    val first = if (current.local.top <= next.local.top) current.src else next.src
-                    val second = if (current.local.top <= next.local.top) next.src else current.src
-                    current = Raw(screen, local, "$first $second".replace(Regex("\\s+"), " ").trim())
-                    changed = true
-                }
-            } while (changed)
-            merged.add(current)
-        }
-        return merged.sortedWith(compareBy<Raw> { it.screen.top }.thenBy { it.screen.left })
-    }
-
     /** เรียกเมื่อ busy = true แล้ว จะคืน busy = false เมื่อจบเสมอ */
     private fun runTranslate(bmp: Bitmap, manual: Boolean, filterBar: Boolean) {
         val full = Rect(0, 0, bmp.width, bmp.height)
@@ -726,7 +686,7 @@ class CaptureService : Service() {
                     if (bar != null && Rect.intersects(bar, screen)) continue
                     raws.add(Raw(screen, Rect(bb), s))
                 }
-                onRaw(mergeNearbyBlocks(raws), crop, manual)
+                onRaw(raws, crop, manual)
             }
             .addOnFailureListener {
                 if (!crop.isRecycled) crop.recycle()
