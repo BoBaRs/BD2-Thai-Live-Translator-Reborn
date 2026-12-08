@@ -705,7 +705,8 @@ class CaptureService : Service() {
             return
         }
         val sig = raws.joinToString("|") { "${it.src}@${it.screen.left / 10},${it.screen.top / 10}" }
-        if (sig == lastSignature) { // ข้อความเดิมตำแหน่งเดิม ไม่ต้องสร้างใหม่
+        // ข้อความเดิมไม่จำเป็นต้องแปลซ้ำ แต่ถ้า Overlay ว่างต้องวาดคำแปลจาก cache กลับมา
+        if (sig == lastSignature && overlayView?.rects?.isNotEmpty() == true) {
             if (!crop.isRecycled) crop.recycle()
             busy = false
             return
