@@ -1,0 +1,1 @@
+# BD2-Thai-Live-Translator-Reborn
