@@ -27,6 +27,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Display
 import android.view.Gravity
@@ -63,14 +64,15 @@ class CaptureService : Service() {
         private const val NOTIF_ID = 1
 
         // ---- ค่าที่ปรับได้ของโหมดออโต้ ----
-        private const val AUTO_INTERVAL_MS = 500L      // ตรวจหน้าจอทุกกี่ ms
+        private const val AUTO_INTERVAL_MS = 800L      // รอบตรวจปกติ ลดภาระ CPU
         private const val MIN_REFRESH_GAP_MS = 1200L   // เว้นระยะขั้นต่ำระหว่างการแปลใหม่
-        private const val FORCE_REFRESH_MS = 5000L     // แปลใหม่เองทุกกี่ ms แม้หน้าจอดูไม่เปลี่ยน (0 = ปิด)
+        private const val FORCE_REFRESH_MS = 15000L    // ตรวจซ้ำเป็นระยะ เผื่อภาพเปลี่ยนแต่จับความต่างไม่พบ
         private const val HIDE_DELAY_MS = 220L         // เวลารอให้กล่องคำแปลหายไปก่อนจับภาพ
         private const val GRID_W = 48
         private const val GRID_H = 27
         private const val CHANGE_LUM = 24              // ความสว่างที่ต่างกันเท่าไรถือว่าเปลี่ยน
         private const val CHANGE_RATIO = 0.02          // สัดส่วนช่องที่เปลี่ยนจึงนับว่าหน้าจอเปลี่ยน
+        private const val CACHE_LIMIT = 500
     }
 
     private class Sig(val w: Int, val h: Int, val v: IntArray)
@@ -113,6 +115,44 @@ class CaptureService : Service() {
     override fun onCreate() {
         super.onCreate()
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        loadTranslationCache()
+    }
+
+    /** เก็บแคชข้ามการปิดแอป แต่จำกัดจำนวนรายการเพื่อไม่ให้ไฟล์ preferences โตไม่สิ้นสุด */
+    private fun loadTranslationCache() {
+        val prefs = getSharedPreferences("translation_cache", Context.MODE_PRIVATE)
+        val entries = prefs.all.entries
+            .filter { it.key.startsWith("v:") && it.value is String }
+            .takeLast(CACHE_LIMIT)
+        for (entry in entries) {
+            val source = entry.key.removePrefix("v:")
+            val translated = entry.value as? String ?: continue
+            if (source.isNotBlank() && translated.isNotBlank()) cache[source] = translated
+        }
+    }
+
+    private fun saveTranslationCache(source: String, translated: String) {
+        if (source.isBlank() || translated.isBlank()) return
+        cache[source] = translated
+        if (cache.size > CACHE_LIMIT) {
+            val oldest = cache.keys.firstOrNull()
+            if (oldest != null) cache.remove(oldest)
+        }
+        getSharedPreferences("translation_cache", Context.MODE_PRIVATE)
+            .edit().putString("v:$source", translated).apply()
+    }
+
+    /** ลดความถี่ออโต้เมื่อเปิดโหมดประหยัดพลังงานหรือเครื่องร้อน */
+    private fun currentAutoInterval(): Long {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        var interval = AUTO_INTERVAL_MS
+        if (pm.isPowerSaveMode) interval = maxOf(interval, 1600L)
+        if (Build.VERSION.SDK_INT >= 29) {
+            val thermal = pm.currentThermalStatus
+            if (thermal >= PowerManager.THERMAL_STATUS_MODERATE) interval = maxOf(interval, 1800L)
+            if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) interval = maxOf(interval, 3000L)
+        }
+        return interval
     }
 
     // ------------------------------------------------------------ start / stop
@@ -429,7 +469,7 @@ class CaptureService : Service() {
         override fun run() {
             if (!autoOn) return
             autoTick()
-            main.postDelayed(this, AUTO_INTERVAL_MS)
+            main.postDelayed(this, currentAutoInterval())
         }
     }
 
@@ -626,6 +666,7 @@ class CaptureService : Service() {
             return
         }
         val crop = Bitmap.createBitmap(bmp, region.left, region.top, region.width(), region.height())
+        if (!bmp.isRecycled) bmp.recycle()
         val bar = if (filterBar) barRect() else null
         val cjk = lang != "en"
 
@@ -644,6 +685,7 @@ class CaptureService : Service() {
                 onRaw(raws, crop, manual)
             }
             .addOnFailureListener {
+                if (!crop.isRecycled) crop.recycle()
                 busy = false
                 if (manual) toast("อ่านข้อความไม่สำเร็จ: ${it.message}")
             }
@@ -651,6 +693,7 @@ class CaptureService : Service() {
 
     private fun onRaw(raws: List<Raw>, crop: Bitmap, manual: Boolean) {
         if (raws.isEmpty()) {
+            if (!crop.isRecycled) crop.recycle()
             busy = false
             overlayView?.setBlocks(emptyList())
             lastSignature = ""
@@ -659,6 +702,7 @@ class CaptureService : Service() {
         }
         val sig = raws.joinToString("|") { "${it.src}@${it.screen.left / 10},${it.screen.top / 10}" }
         if (sig == lastSignature) { // ข้อความเดิมตำแหน่งเดิม ไม่ต้องสร้างใหม่
+            if (!crop.isRecycled) crop.recycle()
             busy = false
             return
         }
@@ -674,6 +718,7 @@ class CaptureService : Service() {
                 blocks.add(TBlock(r.screen, t, bg, fg))
             }
             overlayView?.setBlocks(blocks)
+            if (!crop.isRecycled) crop.recycle()
             lastSignature = sig
             prevSig = null
             busy = false
@@ -691,15 +736,17 @@ class CaptureService : Service() {
                 val tasks = todo.map { tr.translate(it) }
                 Tasks.whenAllSuccess<String>(tasks)
                     .addOnSuccessListener { list ->
-                        todo.forEachIndexed { i, s -> cache[s] = list[i].toString() }
+                        todo.forEachIndexed { i, s -> saveTranslationCache(s, list[i].toString()) }
                         finish()
                     }
                     .addOnFailureListener {
+                        if (!crop.isRecycled) crop.recycle()
                         busy = false
                         if (manual) toast("แปลไม่สำเร็จ: ${it.message}")
                     }
             }
             .addOnFailureListener {
+                if (!crop.isRecycled) crop.recycle()
                 busy = false
                 toast("โหลดโมเดลแปลไม่สำเร็จ (ต้องต่ออินเทอร์เน็ตครั้งแรก)")
             }
