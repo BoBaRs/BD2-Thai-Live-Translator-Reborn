@@ -10,7 +10,7 @@ import android.text.TextPaint
 import android.view.View
 
 /** ข้อความแปล 1 กล่อง: ตำแหน่งบนหน้าจอ + ข้อความ + สีพื้น/สีตัวอักษร */
-data class TBlock(val rect: Rect, val text: String, val bg: Int, val fg: Int)
+data class TBlock(val rect: Rect, val text: String, val bg: Int, val fg: Int, val singleLine: Boolean = false)
 
 /**
  * วาดคำแปลทับตำแหน่งข้อความเดิมทุกกล่องในหน้าต่างเดียว
@@ -39,17 +39,17 @@ class TranslationOverlayView(ctx: Context) : View(ctx) {
     private fun build(b: TBlock): Item {
         // กรอบ OCR มักแคบกว่าตัวอักษรจริง (โดยเฉพาะด้านขวา) จึงขยายกล่องคลุมให้กว้างกว่ากรอบ
         val box = RectF(b.rect)
-        box.left -= 6f * density
-        // เผื่อ OCR ตัดขอบท้ายบรรทัด และข้อความไทยยาวกว่าต้นฉบับ
-        box.right += 48f * density
-        box.top -= 6f * density
-        box.bottom += 8f * density
+        box.left -= 4f * density
+        // ขยายแนวนอนเพื่อปิดข้อความต้นฉบับ แต่จำกัดการขยายแนวตั้งไม่ให้กล่องชื่อชนบทพูด
+        box.right += (if (b.singleLine) 52f else 48f) * density
+        box.top -= (if (b.singleLine) 2f else 3f) * density
+        box.bottom += (if (b.singleLine) 2f else 4f) * density
         val textPad = 4f * density
         val w = maxOf(10, (box.width() - 2 * textPad).toInt())
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
         paint.color = b.fg
         val minSize = 7f * density
-        var size = minOf(box.height(), 26f * density)
+        var size = minOf(box.height(), (if (b.singleLine) 21f else 25f) * density)
         var layout: StaticLayout
         do {
             paint.textSize = size
