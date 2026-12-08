@@ -714,13 +714,20 @@ class CaptureService : Service() {
 
         fun finish() {
             val blocks = ArrayList<TBlock>()
-            for (r in raws) {
+            for (i in raws.indices) {
+                val r = raws[i]
                 val t = cache[r.src]?.trim() ?: continue
                 if (t.isEmpty() || t.equals(r.src, ignoreCase = true)) continue
+                // ป้ายชื่อผู้พูดมักเป็นข้อความสั้นหลายคำ และอยู่เหนือกล่องบทสนทนาทันที
+                val next = raws.getOrNull(i + 1)
+                val gapToNext = next?.let { it.screen.top - r.screen.bottom } ?: Int.MAX_VALUE
+                val speakerLabel = r.src.length <= 32 &&
+                    r.src.count { it.isWhitespace() } >= 1 &&
+                    next != null && gapToNext in -4..48
                 val bg = dominantColor(crop, r.local)
                 val lum = 0.299 * Color.red(bg) + 0.587 * Color.green(bg) + 0.114 * Color.blue(bg)
                 val fg = if (lum < 140) 0xFFF2F2F2.toInt() else 0xFF111111.toInt()
-                blocks.add(TBlock(r.screen, t, bg, fg))
+                blocks.add(TBlock(r.screen, t, bg, fg, speakerLabel))
             }
             overlayView?.setBlocks(blocks)
             if (!crop.isRecycled) crop.recycle()
